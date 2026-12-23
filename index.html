@@ -185,6 +185,12 @@ input, select, button { font-family: 'DM Sans', sans-serif; }
 .stepper { display: flex; align-items: center; background: var(--card); border: 2px solid var(--border); border-radius: 10px; overflow: hidden; height: calc(76px * var(--sc)); min-width: 0; }
 .stbtn   { background: none; border: none; color: var(--acc); font-size: calc(34px * var(--sc)); width: calc(44px * var(--sc)); min-width: calc(44px * var(--sc)); height: calc(76px * var(--sc)); cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; user-select: none; touch-action: manipulation; font-weight: 900; }
 .stbtn:active { background: #bbdefb; }
+/* X = Loch aufgehoben. Trägt den Höchstwert ein, damit das Loch gewertet
+   wird statt als ungespielt herauszufallen. */
+.stbtn.stx    { font-size: calc(17px * var(--sc)); width: calc(30px * var(--sc));
+                min-width: calc(30px * var(--sc)); color: var(--txt3);
+                border-left: 1px solid var(--bl); font-weight: 700; }
+.stbtn.stx.on { background: #455a64; color: #fff; }
 .stval   { flex: 1; min-width: 0; text-align: center; font-size: calc(42px * var(--sc)); font-weight: 900; color: var(--txt); font-family: 'Cormorant Garamond', serif; line-height: 1; }
 .stval.e { color: #aaa; font-size: calc(22px * var(--sc)); }
 
@@ -480,7 +486,7 @@ const FB_CONFIG = {
 const SB_URL = 'https://pukixlbdbdbbsmqobfhj.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1a2l4bGJkYmRiYnNtcW9iZmhqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcyNDEyNzksImV4cCI6MjA5MjgxNzI3OX0.DPTM9aJmVIQaa_Csu0wEvzcgGc7pstM5M0K3GGTgXgk';
 
-const BUILD = '2026-07-25a';
+const BUILD = '2026-12-23a';
 
 const DEF_PAR = [4,5,3,4,4,3,5,4,4, 4,4,3,5,4,3,4,5,4];
 const DEF_SI  = [7,1,15,11,5,17,3,9,13, 8,2,16,12,6,18,4,10,14];
@@ -788,6 +794,22 @@ function stablefordPts(netto, par) {
  *     → entspricht persönlichem Netto-Doppelbogey (Netto nie über Par+2)
  *     Beispiel: Par 4, Vorgabe 20, SI 1 → 2 Extraschläge → max Brutto 8
  */
+/**
+ * HÖCHSTWERT EINES LOCHS
+ *
+ * Mehr als das kann ein Score in der Wertung nie zählen — cappedScore deckelt
+ * ohnehin darauf. Wer das Loch aufhebt, trägt genau diesen Wert ein: er wird
+ * ganz normal mitgerechnet, statt dass das Loch als ungespielt herausfällt.
+ *
+ *   Brutto: Doppel-Par minus 1
+ *   Netto:  Par + 2 + Extraschläge (persönliches Netto-Doppelbogey)
+ */
+function maxScore(holeIdx, par, hcp, si, bn) {
+  const pv = par[holeIdx] || 4;
+  if (bn === 'netto') return pv + 2 + extraStrokes(holeIdx, hcp, si);
+  return 2 * pv - 1;
+}
+
 function cappedScore(brutto, holeIdx, par, hcp, si, bn) {
   if (brutto == null) return null;
   const pv = par[holeIdx] || 4;
@@ -803,7 +825,7 @@ function cappedScore(brutto, holeIdx, par, hcp, si, bn) {
 // ─────────────────────────────────────────
 
 // Zweier-Modi: vier Score-Spalten statt zwei
-const ZWEIER_MODI = ['bestball', 'aggregat'];
+const ZWEIER_MODI = ['bestball', 'aggregat', 'lochpunkte'];
 const istZweier = m => ZWEIER_MODI.includes(m);
 
 /** Beschriftung eines Spielmodus */
@@ -811,6 +833,7 @@ function modeLabel(m, kurz) {
   if (m === 'matchplay')  return kurz ? 'MATCHPLAY'  : 'Matchplay';
   if (m === 'bestball')   return kurz ? 'BEST BALL'  : 'Best Ball 2v2';
   if (m === 'aggregat')   return kurz ? 'SUMME'      : 'Summe 2v2';
+  if (m === 'lochpunkte') return kurz ? 'LOCHPUNKTE' : 'Lochpunkte 2v2';
   return kurz ? 'STABLEFORD' : 'Stableford';
 }
 
@@ -830,6 +853,7 @@ function calcMatch(pairing, day) {
   const r = mode === 'matchplay' ? calcMatchplay(sc, hA, hB, par, si, bn)
           : mode === 'bestball'  ? calcBestBall(sc, hA, hB, hA2, hB2, par, si, bn)
           : mode === 'aggregat'  ? calcAggregat(sc, hA, hB, hA2, hB2, par, si, bn)
+          : mode === 'lochpunkte'? calcLochpunkte(sc, hA, hB, hA2, hB2, par, si, bn)
           : calcStableford(sc, hA, hB, par, si);
   return alsBeendet(r, pairing, mode);
 }
@@ -846,6 +870,8 @@ function calcMatch(pairing, day) {
  * Match von Hand auf beendet, und der aktuelle Stand wird gewertet.
  */
 function alsBeendet(r, pairing, mode) {
+  // Lochpunkte kennen keinen Matchgewinner — die Punkte stehen schon fest
+  if (mode === 'lochpunkte') return r;
   if (!pairing.beendet || r.status !== 'running') return r;
 
   if (mode === 'stableford') {
@@ -909,7 +935,7 @@ function holeWinners(pairing, day) {
     if (istZweier(mode)) {
       const kA = [wert(sc.playerA[i], i, hA), wert(sc.playerA2[i], i, hA2)];
       const kB = [wert(sc.playerB[i], i, hB), wert(sc.playerB2[i], i, hB2)];
-      if (mode === 'aggregat') {
+      if (mode === 'aggregat' || mode === 'lochpunkte') {
         // Summe: alle vier Spieler nötig
         if (kA.some(v=>v==null) || kB.some(v=>v==null)) continue;
         vA = kA[0]+kA[1]; vB = kB[0]+kB[1];
@@ -960,6 +986,31 @@ function calcMatchplay(sc, hA, hB, par, si, bn) {
  *
  * Ein Loch zählt erst, wenn alle vier Spieler eingetragen sind.
  */
+/**
+ * LOCHPUNKTE 2v2
+ *
+ * Wie "Summe 2v2" werden die Schläge beider Spieler addiert und das Team mit
+ * der niedrigeren Summe gewinnt das Loch. Der Unterschied liegt in der
+ * WERTUNG: Jedes gewonnene Loch ist ein Punkt für die Mannschaft — nicht ein
+ * Punkt für das gewonnene Match. Bei Gleichstand am Loch bekommt niemand etwas.
+ *
+ * Damit sind pro Paarung und Tag höchstens 18 Punkte zu holen; über beide Tage
+ * und alle Paarungen werden sie zur Mannschaftswertung addiert.
+ *
+ * Es gibt hier also keinen Matchgewinner und kein vorzeitiges Ende — jedes
+ * Loch zählt bis zum Schluss.
+ */
+function calcLochpunkte(sc, hA, hB, hA2, hB2, par, si, bn) {
+  const r = calcAggregat(sc, hA, hB, hA2, hB2, par, si, bn);
+  return {
+    ...r,
+    // Die gewonnenen Löcher SIND die Punkte
+    ptA: r.wA, ptB: r.wB,
+    status: r.played >= 18 ? 'fertig' : r.played > 0 ? 'running' : 'open',
+    lochpunkte: true
+  };
+}
+
 function calcAggregat(sc, hA, hB, hA2, hB2, par, si, bn) {
   const A  = toArr18(sc.playerA),  A2 = toArr18(sc.playerA2);
   const B  = toArr18(sc.playerB),  B2 = toArr18(sc.playerB2);
@@ -1667,7 +1718,12 @@ function renderLB() {
         pillHtml = `<div class="rpill rpo">Noch nicht gespielt</div>`;
       } else {
         let txt='', cls='rpd';
-        if (mode!=='stableford') {
+        if (mode==='lochpunkte') {
+          const a=r.ptA||0, b=r.ptB||0;
+          txt = `${a} – ${b} Lochpunkte`;
+          cls = a>b ? 'rpa' : b>a ? 'rpb' : 'rpd';
+          if (r.played) txt += r.played>=18 ? ' ✓' : ` (${r.played}/18)`;
+        } else if (mode!=='stableford') {
           const lead  = r.lead||0;
           const nameA = esc(firstName(nA));
           const nameB = esc(firstName(nB));
@@ -1826,7 +1882,7 @@ function confirmSheet() {
       `<span class="kA2">${esc(firstName(nA2||'–'))}</span>`+
       `<span class="kB1">${esc(firstName(nB))}</span>`+
       `<span class="kB2">${esc(firstName(nB2||'–'))}</span>`+
-      `<span>${mode==='aggregat'?'SUMME':'BEST'}</span>`;
+      `<span>${mode==='aggregat'||mode==='lochpunkte'?'SUMME':'BEST'}</span>`;
   } else {
     cw=`32px 1fr 1fr ${mode==='matchplay'?'80px':'60px'}`;
     colHtml=`<span>LOCH</span>`+
@@ -1841,7 +1897,7 @@ function confirmSheet() {
   // Horizontales Scrollen bei forBoth (4 große Stepper)
   const inner=document.getElementById('sc-inner');
   if (inner) inner.style.minWidth =
-    forBoth ? Math.round(680 * (brilleAn() ? BRILLE_FAKTOR : 1)) + 'px' : '100%';
+    forBoth ? Math.round(800 * (brilleAn() ? BRILLE_FAKTOR : 1)) + 'px' : '100%';
   const hint=document.getElementById('sc-scrollhint');
   if (hint) hint.style.display=forBoth?'block':'none';
 
@@ -1881,7 +1937,7 @@ function setBrille(an) {
   // Bei vier Spalten muss der scrollbare Bereich mitwachsen
   const inner = document.getElementById('sc-inner');
   if (inner && CUR.forBoth) {
-    inner.style.minWidth = Math.round(680 * (an ? BRILLE_FAKTOR : 1)) + 'px';
+    inner.style.minWidth = Math.round(800 * (an ? BRILLE_FAKTOR : 1)) + 'px';
   }
 }
 
@@ -1925,12 +1981,19 @@ function renderHoles() {
   const start=CUR.tab==='front'?0:9;
 
   // Stepper HTML
-  const mkStepper=(player,score,sid,hi)=>
-    `<div class="stepper">
+  // hcpSp = Vorgabe dieses Spielers, nötig für den Höchstwert beim X-Knopf
+  const mkStepper=(player,score,sid,hi,hcpSp)=>{
+    const mx = maxScore(hi, par, hcpSp, si, bn);
+    const istMax = score === mx;
+    return `<div class="stepper">
        <button class="stbtn" ontouchstart="" onclick="stepScore('${player}',${hi},-1)">−</button>
        <div class="${score!=null?'stval':'stval e'}" id="${sid}">${score!=null?score:'–'}</div>
        <button class="stbtn" ontouchstart="" onclick="stepScore('${player}',${hi},+1)">+</button>
+       <button class="stbtn stx${istMax?' on':''}" ontouchstart=""
+         onclick="setMax('${player}',${hi})"
+         title="Loch aufgehoben — Höchstwert ${mx}">✕</button>
      </div>`;
+  };
 
   // Readonly HTML
   const mkReadonly=(score,sid)=>
@@ -1947,7 +2010,7 @@ function renderHoles() {
     // Loch-Ergebnis (mit Score-Cap, identisch zur Wertung)
     let hresHtml='<span style="color:#aaa;font-size:11px">–</span>';
     if (isBB) {
-      const summe = mode === 'aggregat';
+      const summe = mode === 'aggregat' || mode === 'lochpunkte';
       // Bei "Summe" zählen beide Spieler — also müssen auch alle vier
       // eingetragen sein, sonst wäre das Ergebnis verfälscht.
       const hasA = summe ? (sA!=null&&sA2!=null) : (sA!=null||sA2!=null);
@@ -1986,10 +2049,10 @@ function renderHoles() {
     // Jede Score-Zelle in eine farbige Hülle — so entstehen durchgehende
     // Spalten, an denen man beim Scrollen die Zuordnung behält
     const huelle = (inhalt, klasse) => `<div class="zelle ${klasse}">${inhalt}</div>`;
-    const colA  = huelle(editA  ? mkStepper('playerA', sA,  `sv-A-${i}`,  i) : mkReadonly(sA,  `sv-A-${i}`),  'A1');
-    const colA2 = isBB ? huelle(editA2 ? mkStepper('playerA2',sA2,`sv-A2-${i}`,i) : mkReadonly(sA2,`sv-A2-${i}`), 'A2') : '';
-    const colB  = huelle(editB  ? mkStepper('playerB', sB,  `sv-B-${i}`,  i) : mkReadonly(sB,  `sv-B-${i}`),  'B1');
-    const colB2 = isBB ? huelle(editB2 ? mkStepper('playerB2',sB2,`sv-B2-${i}`,i) : mkReadonly(sB2,`sv-B2-${i}`), 'B2') : '';
+    const colA  = huelle(editA  ? mkStepper('playerA', sA,  `sv-A-${i}`,  i, hA)  : mkReadonly(sA,  `sv-A-${i}`),  'A1');
+    const colA2 = isBB ? huelle(editA2 ? mkStepper('playerA2',sA2,`sv-A2-${i}`,i, hA2) : mkReadonly(sA2,`sv-A2-${i}`), 'A2') : '';
+    const colB  = huelle(editB  ? mkStepper('playerB', sB,  `sv-B-${i}`,  i, hB)  : mkReadonly(sB,  `sv-B-${i}`),  'B1');
+    const colB2 = isBB ? huelle(editB2 ? mkStepper('playerB2',sB2,`sv-B2-${i}`,i, hB2) : mkReadonly(sB2,`sv-B2-${i}`), 'B2') : '';
 
     return `<div class="hrow${filled?' filled':''}" style="grid-template-columns:${cw}">
       <div class="hinfo"><div class="hnum">${i+1}</div><div class="hpar">P${pv}·SI${siv}</div></div>
@@ -1999,11 +2062,10 @@ function renderHoles() {
   }).join('');
 }
 
-function stepScore(player, idx, delta) {
+/** Einen Score setzen — gemeinsamer Weg für Stepper und X-Knopf */
+function setScoreValue(player, idx, wert) {
   if (!CUR.forBoth && player!==CUR.role) return;
-  const par=getCourse(CUR.day).par||DEF_PAR;
-  const cur=CUR.scores[player][idx];
-  let next=cur==null?(par[idx]||4):cur+delta;
+  let next = wert;
   if (next<1)  next=1;
   if (next>15) next=15;
   CUR.scores[player][idx]=next;
@@ -2017,6 +2079,41 @@ function stepScore(player, idx, delta) {
   renderEndBtn();
 }
 
+function stepScore(player, idx, delta) {
+  if (!CUR.forBoth && player!==CUR.role) return;
+  const par=getCourse(CUR.day).par||DEF_PAR;
+  const cur=CUR.scores[player][idx];
+  setScoreValue(player, idx, cur==null ? (par[idx]||4) : cur+delta);
+}
+
+/**
+ * LOCH AUFGEHOBEN
+ *
+ * Trägt den Höchstwert ein, der für diesen Spieler auf diesem Loch gilt.
+ * Ohne das bliebe das Loch leer — und bei Lochpunkten und Summe würde es
+ * dann gar nicht gewertet, der Gegner bekäme seinen Punkt also nicht.
+ */
+function setMax(player, idx) {
+  if (!CUR.forBoth && player!==CUR.role) return;
+  const p = getPairing(CUR.pid, CUR.day);
+  if (!p) return;
+  const c   = getCourse(CUR.day);
+  const par = c.par || DEF_PAR, si = c.si || DEF_SI;
+  const bn  = p.bruttoNetto || 'brutto';
+  const ids = { playerA:p.playerA, playerA2:p.playerA2, playerB:p.playerB, playerB2:p.playerB2 };
+  const h   = playerHcp(ids[player] || '', CUR.day);
+  const mx  = maxScore(idx, par, h, si, bn);
+
+  // Nochmal antippen nimmt den Eintrag wieder zurück
+  if (CUR.scores[player][idx] === mx) {
+    CUR.scores[player][idx] = null;
+    CUR.dirty[player + ':' + idx] = true;
+    saveDraft(); renderHoles(); updateMatchStatus(); renderEndBtn();
+    return;
+  }
+  setScoreValue(player, idx, mx);
+}
+
 function updateMatchStatus() {
   const p=getPairing(CUR.pid,CUR.day); if (!p) return;
   const mode=p.mode||'matchplay';
@@ -2027,7 +2124,18 @@ function updateMatchStatus() {
   const plbl=document.getElementById('sc-plbl');
   const bar=document.getElementById('mbar');
 
-  if (mode!=='stableford') {
+  if (mode==='lochpunkte') {
+    // Punkte statt Matchstand — jedes Loch zählt einzeln
+    const a=r.ptA||0, b=r.ptB||0;
+    const bg = a>b ? 'var(--ta)' : b>a ? 'var(--tb)' : '#888';
+    bar.style.display='block'; bar.style.background=bg; bar.style.color='#fff';
+    bar.textContent = r.played
+      ? `${nameA}: ${a}  —  ${nameB}: ${b}  ·  Loch ${r.played}/18`
+      : 'Noch kein Loch';
+    pill.textContent = `${a}:${b}`;
+    pill.style.color = a>b ? 'var(--ta)' : b>a ? 'var(--tb)' : '#666';
+    plbl.textContent = 'Lochpunkte';
+  } else if (mode!=='stableford') {
     const lead=r.lead||0, left=18-(r.played||0);
     let txt='', bg='#e0e0e0', col='#333';
     if      (!r.played)   txt='Noch kein Loch';
@@ -2110,6 +2218,7 @@ function renderEndBtn() {
   if (!btn) return;
   const p = getPairing(CUR.pid, CUR.day);
   if (!p) { btn.style.display = 'none'; return; }
+  if ((p.mode||'matchplay') === 'lochpunkte') { btn.style.display = 'none'; return; }
   const r = calcMatch({ ...p, beendet: false }, CUR.day);
 
   if (p.beendet) {
@@ -2580,6 +2689,24 @@ function renderLineupAdmin() {
           <button class="chip" style="width:100%;text-align:center;margin-top:8px"
             onclick="luZuruecksetzen(${tag})">Aufstellung Tag ${tag} zurücksetzen</button>
         ` : ''}
+
+        <div style="border-top:1px solid var(--bl);margin-top:10px;padding-top:10px">
+          <div style="font-size:10px;color:var(--txt2);margin-bottom:6px">
+            Oder Paarungen automatisch nach Spielvorgabe bilden:
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:6px">
+            <select class="inp" id="hcpmode${tag}" style="flex:1;padding:7px;font-size:12px">
+              ${['lochpunkte','aggregat','bestball'].map(m=>
+                `<option value="${m}"${m==='lochpunkte'?' selected':''}>${modeLabel(m)}</option>`).join('')}
+            </select>
+            <select class="inp" id="hcpbn${tag}" style="width:90px;padding:7px;font-size:12px">
+              <option value="netto" selected>Netto</option>
+              <option value="brutto">Brutto</option>
+            </select>
+          </div>
+          <button class="chip" style="width:100%;text-align:center"
+            onclick="paarungenNachHcp(${tag})">Nach HCP bilden</button>
+        </div>
       </div>`;
   }).join('') + `
     <div style="font-size:9px;color:var(--txt3);letter-spacing:1px;margin:10px 0 6px;font-weight:700">
@@ -2639,6 +2766,73 @@ async function luCodeAendern(team) {
   // Freischaltung auf diesem Gerät zurücknehmen, damit der neue Code auch greift
   lsSet(CAP_KEY, JSON.stringify(luTeams().filter(x => x !== team)));
   renderLineupAdmin();
+}
+
+/**
+ * PAARUNGEN NACH HCP BILDEN
+ *
+ * Die Alternative zum Captain-Draw: Beide Mannschaften werden nach
+ * Spielvorgabe sortiert und positionsweise gegeneinander gestellt — die zwei
+ * stärksten von Rot gegen die zwei stärksten von Blau und so weiter.
+ *
+ * Die Vorgabe wird für den Platz DIESES Tages gerechnet, da Tag 1 und Tag 2
+ * verschiedene Plätze sein können.
+ */
+async function paarungenNachHcp(tag) {
+  const spielerA = [...(S.teamA?.players || [])];
+  const spielerB = [...(S.teamB?.players || [])];
+  const paare = Math.floor(Math.min(spielerA.length, spielerB.length) / 2);
+  if (paare < 1) { toast('Zu wenige Spieler — es braucht mindestens 2 je Team'); return; }
+
+  // Vorhandene Paarungen samt Löchern zählen
+  const alte = S.pairings?.[tag] || [];
+  let loecher = 0;
+  alte.forEach(p => ALL_ROLES.forEach(r =>
+    loecher += normScores(p.scores)[r].filter(v => v != null).length));
+
+  const modus = document.getElementById(`hcpmode${tag}`)?.value || 'lochpunkte';
+  const wertung = document.getElementById(`hcpbn${tag}`)?.value || 'netto';
+
+  let frage = `${paare} Paarung(en) für Tag ${tag} nach Spielvorgabe bilden?\n\n` +
+              `${modeLabel(modus)} · ${wertung === 'netto' ? 'Netto' : 'Brutto'}`;
+  if (alte.length) {
+    frage += `\n\nDie bestehenden ${alte.length} Paarung(en) werden ersetzt`;
+    frage += loecher ? ` — dabei gehen ${loecher} eingetragene Löcher verloren!` : '.';
+  }
+  if (!confirm(frage)) return;
+  if (loecher > 0 && !confirm(`Wirklich? ${loecher} Löcher sind danach weg.`)) return;
+
+  // Nach Spielvorgabe des Tages sortieren, beste zuerst
+  const sortiert = liste => liste
+    .map(s => ({ ...s, vorgabe: playerHcp(s.id, tag) }))
+    .sort((x, y) => x.vorgabe - y.vorgabe);
+  const sA = sortiert(spielerA), sB = sortiert(spielerB);
+
+  const updates = {};
+  (SERVER_PIDS[tag] || []).forEach(pid => { updates[`rc/pairings/${tag}/${pid}`] = null; });
+
+  const neue = [];
+  for (let i = 0; i < paare; i++) {
+    const p = {
+      id: uid(), ord: i,
+      playerA: sA[i*2].id,  playerA2: sA[i*2+1].id,
+      playerB: sB[i*2].id,  playerB2: sB[i*2+1].id,
+      mode: modus, bruttoNetto: wertung, scores: null
+    };
+    neue.push(p);
+    updates[`rc/pairings/${tag}/${p.id}`] = p;
+  }
+
+  S.pairings = S.pairings || {};
+  S.pairings[tag] = neue;
+  SERVER_PIDS[tag] = neue.map(p => p.id);
+  saveSnapshot(S);
+
+  const ok = await reliableWrite(updates);
+  toast(ok ? `✅ ${paare} Paarungen gebildet` : '📶 Offline — wird nachgereicht');
+  renderAdminPairings();
+  renderLineupAdmin();
+  renderLB();
 }
 
 function luAdminAktiv(tag, an) {
@@ -3002,7 +3196,7 @@ function renderAdminPairings() {
 
   document.getElementById('a-pairs').innerHTML=pairs.map((p,i)=>{
     const isBB=istZweier(p.mode);
-    const modes=['matchplay','bestball','aggregat','stableford'], bns=['brutto','netto'];
+    const modes=['matchplay','bestball','aggregat','lochpunkte','stableford'], bns=['brutto','netto'];
     const bb2A=isBB?`<div style="font-size:9px;color:var(--ta);letter-spacing:1px;margin:6px 0 4px;font-weight:700">PARTNER ${esc(S.teamA?.name||'A')}</div><select class="inp" style="padding:8px;font-size:13px" onchange="updatePairing(${i},'playerA2',this.value)">${sel(optA,p.playerA2||'')}</select>`:'';
     const bb2B=isBB?`<div style="font-size:9px;color:var(--tb);letter-spacing:1px;margin:6px 0 4px;font-weight:700">PARTNER ${esc(S.teamB?.name||'B')}</div><select class="inp" style="padding:8px;font-size:13px" onchange="updatePairing(${i},'playerB2',this.value)">${sel(optB,p.playerB2||'')}</select>`:'';
     return `<div class="padm">
